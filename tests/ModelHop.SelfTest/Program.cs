@@ -470,7 +470,10 @@ const string streamBody = """
     withCtx.ContextWindow = 400000;
     withCtx.MaxOutputTokens = 64000;
     var env = CliIntegration.ModelEnv(withCtx);
-    Check(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "400000" && env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "64000", "context + output limits in env");
+    Check(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "400000" && env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "64000" && env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "388928",
+        "context + output limits in env");
+    Check(CliIntegration.AutoCompactWindow(131072) == 120000 && CliIntegration.AutoCompactWindow(111072) == 100000 && CliIntegration.AutoCompactWindow(111071) is null,
+        "auto-compact window: a bit below the context window, and only at or above 100000");
     Check(env["CLAUDE_CODE_ATTRIBUTION_HEADER"] == "0" && !core.Cli.BuildEnv(withCtx, BatMode.Gateway).ContainsKey("ENABLE_TOOL_SEARCH") &&
           core.Cli.BuildEnv(withCtx, BatMode.Direct)["ENABLE_TOOL_SEARCH"] == "false",
         "a provider with its own models runs without the billing line, and without tool search when nothing translates it");

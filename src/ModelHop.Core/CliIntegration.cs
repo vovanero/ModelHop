@@ -14,7 +14,7 @@ public sealed class CliIntegration
         "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
         "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
         "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CONFIG_DIR",
-        "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
         "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_ATTRIBUTION_HEADER", HintHeaders,
     };
 
@@ -24,7 +24,7 @@ public sealed class CliIntegration
     private static readonly string[] ModelVarNames =
     {
         "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-        "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
         "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_ATTRIBUTION_HEADER",
     };
 
@@ -120,6 +120,17 @@ public sealed class CliIntegration
     /// The gateway passes a provider's own names through. In a session that follows the tray it maps another provider's
     /// names by slot, so the names a session started with keep working after a switch.
     /// </summary>
+    /// <summary>
+    /// How full the context may get before Claude Code compacts. A server that rejects a request over its context window
+    /// (such as a local llama.cpp) leaves no room for the summary request itself, which carries the whole conversation; so
+    /// compaction is set a little below the window. Null below 100000 (the setting's floor), where Claude Code's own
+    /// headroom is enough.
+    /// </summary>
+    public static int? AutoCompactWindow(int contextWindow) =>
+        contextWindow - AutoCompactHeadroom is >= 100000 and var window ? window : null;
+
+    private const int AutoCompactHeadroom = 11072;
+
     public static Dictionary<string, string> ModelEnv(ProviderConfig p)
     {
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -139,6 +150,7 @@ public sealed class CliIntegration
         }
         if (p.ContextWindow > 0) env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = p.ContextWindow.ToString();
         if (p.MaxOutputTokens > 0) env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = p.MaxOutputTokens.ToString();
+        if (AutoCompactWindow(p.ContextWindow) is { } window) env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window.ToString();
         return env;
     }
 
