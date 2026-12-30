@@ -15,8 +15,11 @@ public sealed class CliIntegration
         "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
         "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CONFIG_DIR",
         "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
-        "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_ATTRIBUTION_HEADER",
+        "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_ATTRIBUTION_HEADER", HintHeaders,
     };
+
+    /// <summary>Makes Claude Code say what a request is for, so the gateway can tell a summary from an ordinary turn.</summary>
+    private const string HintHeaders = "CLAUDE_CODE_GATEWAY_HINT_HEADERS";
 
     private static readonly string[] ModelVarNames =
     {
@@ -89,6 +92,7 @@ public sealed class CliIntegration
         {
             env["ANTHROPIC_BASE_URL"] = $"http://127.0.0.1:{_store.Config.Gateway.Port}/p/{Uri.EscapeDataString(p.Id)}";
             if (includeSecret) env["ANTHROPIC_AUTH_TOKEN"] = _store.LocalToken;
+            env[HintHeaders] = "1";
         }
         else
         {
@@ -293,6 +297,7 @@ public sealed class CliIntegration
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["ANTHROPIC_BASE_URL"] = $"http://127.0.0.1:{_store.Config.Gateway.Port}",
+            [HintHeaders] = "1",
         };
         if (includeSecret) env["ANTHROPIC_AUTH_TOKEN"] = _store.LocalToken;
         foreach (var (k, v) in ChildEnvironment.PrivacyVars(_store.Config.Privacy)) env[k] = v;

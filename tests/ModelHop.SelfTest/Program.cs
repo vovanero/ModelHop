@@ -450,6 +450,22 @@ const string streamBody = """
           !after.Contains("tool_reference") && after.Contains("The tool mcp__mail__find is loaded now"),
         "tools: a provider gets only the ones the model asked for or used", $"{ToolNames(before)} | {ToolNames(after)}");
 
+    // The summary of a full conversation: the tools stay listed, and a model that is not Claude cannot call one in place of it.
+    async Task<string> SentCompaction(string body)
+    {
+        seen.Clear();
+        var msg = Msg($"/p/{zai.Id}/v1/messages", body);
+        msg.Headers.Add("x-claude-code-request-class", "compaction");
+        using var answer = await http.SendAsync(msg);
+        return seen.TryDequeue(out var up) ? up.Body : "";
+    }
+    var summary = await SentCompaction(WithTools(Asked));
+    var ordinary = await Sent(WithTools(Asked));
+    Check((string?)JsonNode.Parse(summary)!["tool_choice"]?["type"] == "none" && ToolNames(summary) == ToolNames(ordinary) && JsonNode.Parse(ordinary)!["tool_choice"] is null &&
+          !summary.Contains("x-claude-code") && core.Cli.BuildEnv(zai, BatMode.Gateway)["CLAUDE_CODE_GATEWAY_HINT_HEADERS"] == "1" &&
+          core.Cli.BuildActiveEnv()["CLAUDE_CODE_GATEWAY_HINT_HEADERS"] == "1" && !core.Cli.BuildEnv(zai, BatMode.Direct).ContainsKey("CLAUDE_CODE_GATEWAY_HINT_HEADERS"),
+        "summary: a provider cannot call a tool in place of the summary, and its tools still travel", summary);
+
     var withCtx = core.Store.SnapshotProvider(zai.Id)!;
     withCtx.ContextWindow = 400000;
     withCtx.MaxOutputTokens = 64000;

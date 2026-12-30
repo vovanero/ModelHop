@@ -276,6 +276,13 @@ public sealed class GatewayServer : IAsyncDisposable
             if (modelOut.Length > 0) json["model"] = modelOut;
             var removed = RequestSanitizer.Apply(json, provider.Sanitize);
             if (!provider.Models.IsPassthrough && RequestSanitizer.ResolveDeferredTools(json) is > 0 and var later) removed.Add($"{later} tools not asked for");
+            // Claude Code wants the summary of a full conversation as plain text and says so. Some models call a tool all the
+            // same; then there is no summary, and the session is stuck with "summarization produced empty response".
+            if (!provider.Models.IsPassthrough && ctx.Request.Headers["x-claude-code-request-class"] == "compaction" && json["tools"] is not null)
+            {
+                json["tool_choice"] = new JsonObject { ["type"] = "none" };
+                removed.Add("tool calls, for the summary");
+            }
             if (provider.Sanitize.FixIdentity && RequestSanitizer.FixIdentity(json, modelOut, provider.Name)) removed.Add("identity");
             // Claude Code is given one output limit for the whole provider. A smaller model of the same provider allows
             // less and turns the request down, so each request is held to its own model's limit.
@@ -310,6 +317,8 @@ public sealed class GatewayServer : IAsyncDisposable
         {
             if (SkipRequestHeaders.Contains(name)) continue;
             if (provider.Sanitize.StripBetaHeaders && name.Equals("anthropic-beta", StringComparison.OrdinalIgnoreCase)) continue;
+            // These are Claude Code's own routing hints, for the gateway; a provider that is not Anthropic has no use for them.
+            if (!provider.Models.IsPassthrough && name.StartsWith("x-claude-code-", StringComparison.OrdinalIgnoreCase)) continue;
             if (name.StartsWith("x-modelhop", StringComparison.OrdinalIgnoreCase)) continue;
             if (!request.Headers.TryAddWithoutValidation(name, values.ToArray()))
                 request.Content?.Headers.TryAddWithoutValidation(name, values.ToArray());

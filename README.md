@@ -48,6 +48,8 @@ through it, so the model a request names can decide where it goes:
 - The new model gets the whole conversation, which costs input tokens. A session keeps the context size it started with,
   except for main models with a million tokens: start with the provider whose context is smaller.
 - MCP tools are loaded when the model asks for them. ModelHop does for other providers what Anthropic's API does itself.
+- When a conversation is full, Claude Code asks the model for a plain-text summary. For another provider the gateway turns
+  tool calls off in that one request, because some models call a tool instead and leave no summary.
 - The `claude` command steps aside for scripts (`claude -p`), for commands such as `claude mcp`, for a program that sets
   its own `ANTHROPIC_BASE_URL`, and when `MODELHOP_SKIP=1` is set. These get plain Claude Code. So does the page's switch
   when it is off.
