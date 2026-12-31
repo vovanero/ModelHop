@@ -84,6 +84,8 @@ public sealed class ProviderConfig
     public int ContextWindow { get; set; }
     /// <summary>Max output tokens per request (0 = Claude Code default). Sets CLAUDE_CODE_MAX_OUTPUT_TOKENS.</summary>
     public int MaxOutputTokens { get; set; }
+    /// <summary>How full the context may get before Claude Code compacts, in tokens (0 = a little below the context window).</summary>
+    public int AutoCompactWindow { get; set; }
     /// <summary>Model ids from the provider's last model list (for search boxes and checks).</summary>
     public List<string> KnownModels { get; set; } = new();
     /// <summary>Plugins Claude Code starts without for this provider, as "name@marketplace".</summary>
@@ -100,7 +102,7 @@ public sealed class ProviderConfig
         Models = Models.Clone(), Sanitize = Sanitize.Clone(),
         ExtraHeaders = new Dictionary<string, string>(ExtraHeaders, StringComparer.OrdinalIgnoreCase),
         TimeoutSeconds = TimeoutSeconds, Notes = Notes,
-        ContextWindow = ContextWindow, MaxOutputTokens = MaxOutputTokens,
+        ContextWindow = ContextWindow, MaxOutputTokens = MaxOutputTokens, AutoCompactWindow = AutoCompactWindow,
         KnownModels = KnownModels.ToList(),
         DisabledPlugins = DisabledPlugins.ToList(),
         SkipWebFetchPreflight = SkipWebFetchPreflight,

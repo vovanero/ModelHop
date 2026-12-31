@@ -23,6 +23,7 @@ internal sealed class ProvidersPage : UserControl, IPage
     private readonly NumericUpDown _maxTokens = new() { Maximum = 1_000_000, Width = 110, Increment = 1024 };
     private readonly NumericUpDown _contextWindow = new() { Maximum = 100_000_000, Width = 130, Increment = 1000, ThousandsSeparator = true };
     private readonly NumericUpDown _maxOutput = new() { Maximum = 10_000_000, Width = 130, Increment = 1000, ThousandsSeparator = true };
+    private readonly NumericUpDown _autoCompact = new() { Maximum = 100_000_000, Width = 130, Increment = 1000, ThousandsSeparator = true };
     private readonly CheckBox _fixIdentity = Check("Tell the model its real name (fixes \"You are powered by…\")");
     private Dictionary<string, ProviderClient.ModelInfo> _modelInfo = new(StringComparer.OrdinalIgnoreCase);
     private readonly NumericUpDown _timeout = new() { Minimum = 10, Maximum = 7200, Width = 110, Value = 900 };
@@ -101,6 +102,7 @@ internal sealed class ProvidersPage : UserControl, IPage
                 Kit.Button("Detect", async (_, _) => await DetectLimits(force: true), ButtonKind.Ghost, Theme.GlyphSearch)),
             "0 = Claude Code decides (200K for models it does not know)");
         Kit.Field(models, "Max output tokens", _maxOutput, "0 = Claude Code default (32K for models it does not know)");
+        Kit.Field(models, "Auto-compact window", _autoCompact, "0 = a little below the context window; otherwise 100,000 or more");
         _limitsNote.Visible = false;
         Kit.Field(models, "", _limitsNote);
         _host.Controls.Add(new Card("Models", "Claude model names are mapped to these provider models",
@@ -272,6 +274,7 @@ internal sealed class ProvidersPage : UserControl, IPage
         _fixIdentity.Checked = p.Sanitize.FixIdentity;
         _contextWindow.Value = Math.Clamp(p.ContextWindow, 0, (int)_contextWindow.Maximum);
         _maxOutput.Value = Math.Clamp(p.MaxOutputTokens, 0, (int)_maxOutput.Maximum);
+        _autoCompact.Value = Math.Clamp(p.AutoCompactWindow, 0, (int)_autoCompact.Maximum);
         _maxTokens.Value = Math.Clamp(p.Sanitize.MaxTokensCap, 0, (int)_maxTokens.Maximum);
         _timeout.Value = Math.Clamp(p.TimeoutSeconds, (int)_timeout.Minimum, (int)_timeout.Maximum);
         _headers.Text = string.Join(Environment.NewLine, p.ExtraHeaders.Select(kv => $"{kv.Key}: {kv.Value}"));
@@ -351,6 +354,7 @@ internal sealed class ProvidersPage : UserControl, IPage
         p.Sanitize.FixIdentity = _fixIdentity.Checked;
         p.ContextWindow = (int)_contextWindow.Value;
         p.MaxOutputTokens = (int)_maxOutput.Value;
+        p.AutoCompactWindow = (int)_autoCompact.Value;
         if (_fetchedModels.Count > 0) p.KnownModels = _fetchedModels.ToList();
         p.Sanitize.MaxTokensCap = (int)_maxTokens.Value;
         p.TimeoutSeconds = (int)_timeout.Value;

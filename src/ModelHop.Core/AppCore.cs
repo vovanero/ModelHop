@@ -257,6 +257,9 @@ public sealed class AppCore : IAsyncDisposable
             p.Models.Haiku = item.Haiku;
             p.Models.Default = item.Default;
         }
+        if (item.ContextWindow > 0) p.ContextWindow = item.ContextWindow;
+        if (item.MaxOutputTokens > 0) p.MaxOutputTokens = item.MaxOutputTokens;
+        if (item.AutoCompactWindow > 0) p.AutoCompactWindow = item.AutoCompactWindow;
         SaveProvider(p, item.ApiKey);
         return p.Id;
     }

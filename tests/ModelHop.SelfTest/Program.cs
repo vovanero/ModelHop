@@ -429,6 +429,27 @@ const string streamBody = """
           fromDeepSeek.Any(r => (string?)r["model"] == "glm-4.5-air" && r["behavesAs"] is null) && fromDeepSeek.All(r => (string?)r["description"] != "DeepSeek test") &&
           fromTray.Select(r => (string?)r["model"]).SequenceEqual(["glm", "deepseek"]) && core.Cli.WriteSettingsFile(dsHome, statusLine: false, hops: false) is null,
         "launcher: the other providers' models are in the /model list", string.Join(" | ", fromDeepSeek.Concat(fromTray).Select(r => r.ToJsonString())));
+
+    JsonObject Windows(ProviderConfig home) => JsonUtil.ReadObjectOrEmpty(core.Cli.WriteSettingsFile(home, statusLine: true, hops: true)!)["modelSettings"]?.AsObject() ?? new JsonObject();
+    var small = dsHome.Clone();
+    var smallMain = ModelMapper.OwnModels(small).First();
+    small.ContextWindow = 131_072;
+    core.SaveProvider(small, null);
+    var fromSmall = Windows(small);
+    var fromLarge = Windows(stored);
+    small.AutoCompactWindow = 100_000;
+    var usualOpus = small.Models.Opus;
+    small.Models.Opus = "vendor/claude-opus-5"; // a router's name for one of Claude's own models
+    core.SaveProvider(small, null);
+    var fromClaude = Windows(new ProviderConfig { Id = "anthropic", Name = "Anthropic" });
+    Check((int?)fromSmall[smallMain]?["autoCompactWindow"] == 120_000 && new[] { "deepseek", smallMain }.All(m => (int?)fromLarge[m]?["autoCompactWindow"] == 120_000) &&
+          !fromSmall.Concat(fromLarge).Any(m => m.Key.StartsWith("glm")),
+        "launcher: each model compacts at its own provider's size, one with a million tokens at Claude Code's", $"{fromSmall.ToJsonString()} | {fromLarge.ToJsonString()}");
+    Check((int?)fromClaude[smallMain]?["autoCompactWindow"] == 100_000 && !fromClaude.Any(m => m.Key.Contains("claude")),
+        "launcher: a router's name for a Claude model leaves that model's own size alone", fromClaude.ToJsonString());
+    small.Models.Opus = usualOpus;
+    small.ContextWindow = small.AutoCompactWindow = 0;
+    core.SaveProvider(small, null);
     stored.ContextWindow = 0;
     core.SaveProvider(stored, null);
 
@@ -470,10 +491,13 @@ const string streamBody = """
     withCtx.ContextWindow = 400000;
     withCtx.MaxOutputTokens = 64000;
     var env = CliIntegration.ModelEnv(withCtx);
-    Check(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "400000" && env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "64000" && env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "388928",
-        "context + output limits in env");
-    Check(CliIntegration.AutoCompactWindow(131072) == 120000 && CliIntegration.AutoCompactWindow(111072) == 100000 && CliIntegration.AutoCompactWindow(111071) is null,
-        "auto-compact window: a bit below the context window, and only at or above 100000");
+    Check(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "400000" && env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "64000", "context + output limits in env");
+    int? Compact(int context, int chosen = 0) => CliIntegration.AutoCompactWindow(new ProviderConfig { ContextWindow = context, AutoCompactWindow = chosen });
+    Check(Compact(131072) == 120000 && Compact(111072) == 100000 && Compact(111071) is null && Compact(0) is null && Compact(131072, 100000) == 100000 && Compact(131072, 50000) == 100000,
+        "auto-compact window: the provider's own value, else a bit below its context window and never under 100000");
+    withCtx.AutoCompactWindow = 300000;
+    Check(core.Cli.BuildEnv(withCtx.Clone(), BatMode.Direct)["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "300000" && !core.Cli.BuildEnv(withCtx, BatMode.Gateway).ContainsKey("CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+        "auto-compact window: one for the whole session without the gateway, per model with it");
     Check(env["CLAUDE_CODE_ATTRIBUTION_HEADER"] == "0" && !core.Cli.BuildEnv(withCtx, BatMode.Gateway).ContainsKey("ENABLE_TOOL_SEARCH") &&
           core.Cli.BuildEnv(withCtx, BatMode.Direct)["ENABLE_TOOL_SEARCH"] == "false",
         "a provider with its own models runs without the billing line, and without tool search when nothing translates it");
@@ -824,6 +848,24 @@ const string streamBody = """
               Opus: "glm-5.3", Sonnet: "glm-5.3-flashx", Haiku: "glm-5.3-flash" }],
         "import: environment variables", Describe(env));
 
+    var claudeSettings = ProviderImport.Parse("""
+        {
+          "env": {
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "131072",
+            "ANTHROPIC_BASE_URL": "https://quiet-river-example.trycloudflare.com",
+            "ANTHROPIC_AUTH_TOKEN": "sk-test-AbCd1234EfGh5678IjKl",
+            "ANTHROPIC_MODEL": "qwen4",
+            "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "32000",
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "100000"
+          }
+        }
+        """);
+    Check(claudeSettings is [{ Name: "Qwen4", BaseUrl: "https://quiet-river-example.trycloudflare.com", ApiKey: "sk-test-AbCd1234EfGh5678IjKl", Opus: "qwen4",
+              ContextWindow: 131072, MaxOutputTokens: 32000, AutoCompactWindow: 100000 }],
+        "import: a Claude Code settings file brings its limits along", Describe(claudeSettings));
+    var keyed = ProviderImport.Parse("{\n  \"DeepSeek\": {\n    \"api_key\": \"sk-live-1a2b3c4d5e6f7a8b9c0d1e2f\"\n  }\n}");
+    Check(keyed is [{ Name: "DeepSeek", PresetId: "deepseek" }], "import: a JSON object is named by its key", Describe(keyed));
+
     var curl = ProviderImport.Parse("""
         curl https://api.deepseek.com/v1/chat/completions \
           -H "Authorization: Bearer sk-live-1a2b3c4d5e6f7a8b9c0d1e2f" \
@@ -962,6 +1004,9 @@ const string streamBody = """
         """);
     Check(prose.Count == 0, "import: headings, links and words such as key or model in plain notes are not providers", Describe(prose));
 
+    var limitedId = core.ImportProvider(claudeSettings[0]);
+    Check(core.Store.SnapshotProvider(limitedId) is { ContextWindow: 131072, MaxOutputTokens: 32000, AutoCompactWindow: 100000 }, "import: the limits are saved with the provider");
+    core.DeleteProvider(limitedId);
     var count = core.Store.Config.Providers.Count;
     var proxyId = core.ImportProvider(table[0]);
     Check(core.Store.Config.Providers.Count == count + 1 && core.GetApiKey(proxyId) == table[0].ApiKey &&

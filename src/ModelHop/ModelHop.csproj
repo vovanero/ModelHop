@@ -11,7 +11,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <RootNamespace>ModelHop</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>0.1.2</Version>
+    <Version>0.1.3</Version>
     <Product>ModelHop</Product>
     <Description>Use Claude Code and Claude Desktop with the model providers of your choice</Description>
   </PropertyGroup>

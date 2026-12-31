@@ -14,6 +14,10 @@ public sealed class ImportedProvider
     public string Sonnet { get; set; } = "";
     public string Haiku { get; set; } = "";
     public string Default { get; set; } = "";
+    /// <summary>Limits from Claude Code's own variables; 0 when the text does not name them.</summary>
+    public int ContextWindow { get; set; }
+    public int MaxOutputTokens { get; set; }
+    public int AutoCompactWindow { get; set; }
 
     /// <summary>False when the text named no model; the provider's template models are used then.</summary>
     public bool HasModels => Opus.Length + Sonnet.Length + Haiku.Length + Default.Length > 0;
@@ -32,6 +36,7 @@ public static class ProviderImport
 {
     private static readonly Regex JsonPair = new("\"([A-Za-z_][\\w .\\-]*)\"\\s*:\\s*\"([^\"]*)\"", RegexOptions.Compiled);
     private static readonly Regex JsonList = new("\"([A-Za-z_][\\w .\\-]*)\"\\s*:\\s*\\[([^\\]]*)\\]", RegexOptions.Compiled);
+    private static readonly Regex JsonOpener = new("^\"([^\"]+)\"\\s*:\\s*[\\[{]$", RegexOptions.Compiled);
     private static readonly Regex Labelled = new(@"^([A-Za-z][\w .\-]{0,40}?)\s*[:=\t]\s*(.+)$", RegexOptions.Compiled);
     private static readonly Regex Pair = new(@"^([A-Za-z_][\w\-]{1,30})([=:])(.+)$", RegexOptions.Compiled);
     private static readonly Regex Separator = new(@"^[-=*_~#]{3,}$", RegexOptions.Compiled);
@@ -111,6 +116,7 @@ public static class ProviderImport
         public bool NameMayBeModel; // the name is one word from a heading, not from a "name:" label
         public string Hint = "";
         public readonly List<string> Models = new(), Loose = new(); // named by a label / recognised by their shape
+        public readonly Dictionary<string, int> Limits = new();
 
         public bool HasModel => Models.Count + Loose.Count > 0 || (Opus ?? Sonnet ?? Haiku ?? Default) is not null;
         public bool IsEmpty => Name is null && Url is null && Key is null && !HasModel;
@@ -151,6 +157,11 @@ public static class ProviderImport
                 .OrderBy(p => p.Index).ToList();
             foreach (var pair in pairs) Field(pair.Label, pair.Value);
             if (pairs.Count > 0) return;
+            if (JsonOpener.Match(line) is { Success: true } opener)
+            {
+                if (opener.Groups[1].Value == "env") return; // Claude Code's settings file: a group of variables, not a provider
+                line = opener.Groups[1].Value;
+            }
 
             line = Unquote(LinePrefix.Replace(line, "").Trim());
             var words = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
@@ -222,6 +233,7 @@ public static class ProviderImport
                 case "sonnet": _cur.Sonnet ??= first; break;
                 case "haiku": _cur.Haiku ??= first; break;
                 case "default": _cur.Default ??= first; break;
+                case "limit": if (int.TryParse(first, out var limit) && limit > 0) _cur.Limits[key] = limit; break;
                 case "models":
                     // A plain list keeps every id; in a remark ("glm-5.3 (1M context)") only model-like words count.
                     var list = value.Split(',', ';', '|').All(part => Tokens(part).Count() < 2);
@@ -265,7 +277,7 @@ public static class ProviderImport
             var kinds = items.Select(i => i.Label is not null ? Kind(Normalise(i.Label))
                 : IsUrl(i.Value) ? "url" : IsKey(i.Value) ? "key" : IsModel(i.Value) ? "models" : null).ToList();
             var (url, key) = (kinds.Contains("url"), kinds.Contains("key"));
-            var model = kinds.Any(k => k is not (null or "url" or "key" or "name"));
+            var model = kinds.Any(k => k is not (null or "url" or "key" or "name" or "limit"));
             // One provider per line: a row with its own address and key or model does not continue the provider above it.
             if (url && (key || model) && (_cur.Url is not null || _cur.Key is not null)) Flush();
 
@@ -346,8 +358,12 @@ public static class ProviderImport
             key is "url" or "endpoint" or "host" or "address" or "base" or "server" or "link") return "url";
         if (key.EndsWith("key") || key.EndsWith("token") || key is "secret" or "bearer" or "authorization") return "key";
         if (key is "name" or "provider" or "providername" or "service" or "vendor" or "title") return "name";
+        if (key is ContextLimit or OutputLimit or CompactLimit) return "limit";
         return null;
     }
+
+    // CLAUDE_CODE_MAX_CONTEXT_TOKENS and its two companions, the way Normalise writes them
+    private const string ContextLimit = "claudecodemaxcontexttokens", OutputLimit = "claudecodemaxoutputtokens", CompactLimit = "claudecodeautocompactwindow";
 
     private static string Normalise(string label) => new string(label.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
 
@@ -523,6 +539,9 @@ public static class ProviderImport
             BaseUrl = baseUrl,
             PresetId = preset?.Id ?? "custom",
             ApiKey = key,
+            ContextWindow = b.Limits.GetValueOrDefault(ContextLimit),
+            MaxOutputTokens = b.Limits.GetValueOrDefault(OutputLimit),
+            AutoCompactWindow = b.Limits.GetValueOrDefault(CompactLimit),
         };
         if (first is not null)
         {

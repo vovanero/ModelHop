@@ -106,6 +106,8 @@ public sealed class CliIntegration
             }
             // Tool search needs the gateway, which hands the provider the tools the model asks for.
             if (!p.Models.IsPassthrough) env["ENABLE_TOOL_SEARCH"] = "false";
+            // Such a session stays with this provider. Through the gateway the window is set per model, see OtherModels.
+            if (AutoCompactWindow(p) is { } window) env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window.ToString();
         }
 
         foreach (var (k, v) in ModelEnv(p)) env[k] = v;
@@ -120,17 +122,6 @@ public sealed class CliIntegration
     /// The gateway passes a provider's own names through. In a session that follows the tray it maps another provider's
     /// names by slot, so the names a session started with keep working after a switch.
     /// </summary>
-    /// <summary>
-    /// How full the context may get before Claude Code compacts. A server that rejects a request over its context window
-    /// (such as a local llama.cpp) leaves no room for the summary request itself, which carries the whole conversation; so
-    /// compaction is set a little below the window. Null below 100000 (the setting's floor), where Claude Code's own
-    /// headroom is enough.
-    /// </summary>
-    public static int? AutoCompactWindow(int contextWindow) =>
-        contextWindow - AutoCompactHeadroom is >= 100000 and var window ? window : null;
-
-    private const int AutoCompactHeadroom = 11072;
-
     public static Dictionary<string, string> ModelEnv(ProviderConfig p)
     {
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -150,9 +141,19 @@ public sealed class CliIntegration
         }
         if (p.ContextWindow > 0) env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = p.ContextWindow.ToString();
         if (p.MaxOutputTokens > 0) env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = p.MaxOutputTokens.ToString();
-        if (AutoCompactWindow(p.ContextWindow) is { } window) env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window.ToString();
         return env;
     }
+
+    /// <summary>
+    /// How full the context may get before Claude Code compacts: the provider's own value, else a little below its context
+    /// window. A server that rejects a request over that window (such as a local llama.cpp) otherwise has no room for the
+    /// summary request, which carries the whole conversation. Claude Code accepts no less than 100000.
+    /// </summary>
+    public static int? AutoCompactWindow(ProviderConfig p) =>
+        p.AutoCompactWindow > 0 ? Math.Max(100000, p.AutoCompactWindow)
+        : p.ContextWindow - AutoCompactHeadroom is >= 100000 and var window ? window : null;
+
+    private const int AutoCompactHeadroom = 11072;
 
     public string ActiveEnvFile => Path.Combine(_paths.StateDir, "active-env.cmd");
 
@@ -186,8 +187,13 @@ public sealed class CliIntegration
         {
             root["statusLine"] = StatusLineCommand(pinned is null ? "" : "?p=" + Uri.EscapeDataString(pinned.Id));
         }
-        if (hops && OtherModels(pinned) is { Count: > 0 } rows)
-            root["modelPicker"] = new System.Text.Json.Nodes.JsonObject { ["options"] = rows };
+        if (hops)
+        {
+            var windows = new System.Text.Json.Nodes.JsonObject();
+            var rows = OtherModels(pinned, windows);
+            if (rows.Count > 0) root["modelPicker"] = new System.Text.Json.Nodes.JsonObject { ["options"] = rows };
+            if (windows.Count > 0) root["modelSettings"] = windows;
+        }
         var provider = pinned ?? _store.SnapshotActiveProvider();
         var off = new System.Text.Json.Nodes.JsonObject();
         foreach (var plugin in provider?.DisabledPlugins ?? [])
@@ -219,12 +225,18 @@ public sealed class CliIntegration
     /// The other providers' models for Claude Code's own /model list. A session that follows the tray only lists the short
     /// names: there a full model name means a slot of the provider that is active.
     /// </summary>
-    private System.Text.Json.Nodes.JsonArray OtherModels(ProviderConfig? pinned)
+    /// <param name="windows">
+    /// Gets the auto-compact window of each model the session can reach. The environment variable would hold for all of them,
+    /// so a session that starts with a small local model would compact a model with a million tokens just as early.
+    /// </param>
+    private System.Text.Json.Nodes.JsonArray OtherModels(ProviderConfig? pinned, System.Text.Json.Nodes.JsonObject windows)
     {
         var rows = new System.Text.Json.Nodes.JsonArray();
         if ((pinned ?? _store.SnapshotActiveProvider()) is not { } home) return rows;
         var all = _store.SnapshotProviders();
-        var listed = new HashSet<string>(ModelMapper.OwnModels(home), StringComparer.OrdinalIgnoreCase);
+        var own = new HashSet<string>(ModelMapper.OwnModels(home), StringComparer.OrdinalIgnoreCase);
+        foreach (var model in own) SetWindow(home, model);
+        var listed = new HashSet<string>(own, StringComparer.OrdinalIgnoreCase);
         foreach (var provider in ReachableProviders().Where(p => pinned is null || p.Id != pinned.Id))
         {
             var models = ModelMapper.OwnModels(provider).ToList();
@@ -238,9 +250,20 @@ public sealed class CliIntegration
                 // as one that behaves like a Claude model of that size, so it keeps its own.
                 if (model == models[0] && provider.ContextWindow >= 1_000_000) row["behavesAs"] = ClaudeSlots.Opus;
                 rows.Add(row);
+                SetWindow(provider, id);
+                if (pinned is not null && !own.Contains(model)) SetWindow(provider, model); // a main model's full name works too
             }
         }
         return rows;
+
+        void SetWindow(ProviderConfig p, string name)
+        {
+            // With a million tokens Claude Code's own window fits. And a router's name for a Claude model
+            // ("anthropic/claude-opus-5-6") would set the window of that model itself, which Anthropic's API serves.
+            if ((p.AutoCompactWindow == 0 && p.ContextWindow >= 1_000_000) || windows.ContainsKey(name) ||
+                (home.Models.IsPassthrough && name.Contains("claude", StringComparison.OrdinalIgnoreCase))) return;
+            if (AutoCompactWindow(p) is { } window) windows[name] = new System.Text.Json.Nodes.JsonObject { ["autoCompactWindow"] = window };
+        }
     }
 
     private System.Text.Json.Nodes.JsonObject StatusLineCommand(string query) => new()

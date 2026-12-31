@@ -47,8 +47,9 @@ through it, so the model a request names can decide where it goes:
 - "The tray's provider" follows the tray icon: change the provider there, and the next request goes to the new one.
 - The new model gets the whole conversation, which costs input tokens. A session keeps the context size it started with,
   except for main models with a million tokens: start with the provider whose context is smaller.
-- A provider whose server rejects a request over its context window (such as a local llama.cpp) gets an auto-compact
-  window a little below it, so Claude Code compacts before the summary request fills the window.
+- Each model compacts at its own provider's size. A provider whose server rejects a request over its context window (such
+  as a local llama.cpp) gets an auto-compact window a little below it, so Claude Code compacts before the summary request
+  fills the window. Your own value goes into Providers > Auto-compact window. Needs Claude Code 2.1.288 or later.
 - MCP tools are loaded when the model asks for them. ModelHop does for other providers what Anthropic's API does itself.
 - When a conversation is full, Claude Code asks the model for a plain-text summary. For another provider the gateway turns
   tool calls off in that one request, because some models call a tool instead and leave no summary.
